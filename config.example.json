@@ -1,0 +1,28 @@
+{
+  "pasta_base": "C:\\scanner",
+  "pasta_destino": "IT asset termos",
+  "pasta_revisao": "Termos_Revisao_Manual",
+  "caminho_tesseract": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
+  "caminho_poppler": "C:\\scanner\\poppler-24.02.0\\Library\\bin",
+  "arquivo_log": "organizador.log",
+  "extensoes_suportadas": [".pdf", ".png", ".jpg", ".jpeg"],
+  "idioma_ocr": "por",
+  "dpi_ocr": 200,
+  "auto_rotacao": true,
+  "confianca_minima_rotacao": 1.5,
+  "gerar_pdf_pesquisavel": true,
+  "qualidade_jpeg_pdf": 88,
+  "timeout_arquivo_pronto_segundos": 20,
+  "intervalo_verificacao_arquivo_segundos": 1.0,
+  "debounce_segundos": 2.0,
+  "intervalo_varredura_seguranca_segundos": 300,
+  "tentativas_mover_arquivo": 5,
+  "max_tamanho_nome_colaborador": 80,
+  "nomes_empresa_bloqueados": [
+    "empresa exemplo",
+    "empresa exemplo ltda",
+    "empresa exemplo distribuicao e logistica ltda"
+  ],
+  "log_max_bytes": 5242880,
+  "log_backup_count": 3
+}

@@ -1,0 +1,35 @@
+# Pasta de termos escaneados e quarentena (dados confidenciais/pessoais)
+IT asset termos/
+Termos_Revisao_Manual/
+*.pdf
+*.jpeg
+*.jpg
+!assets/icon.png
+
+# Configuração local com caminhos e nomes específicos do ambiente
+config.json
+
+# Binários locais pesados
+poppler-*/
+poppler/
+
+# Arquivos de log e temporários
+*.log
+*.log.*
+*.tmp
+*.tmp_save
+*.db
+~*
+BKP*.txt
+bkp*.txt
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Ambientes virtuais e IDEs
+.venv/
+venv/
+.vscode/
+.idea/

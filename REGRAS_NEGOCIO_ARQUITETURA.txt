@@ -1,0 +1,225 @@
+================================================================================
+                    SISTEMA DE GESTAO E ORGANIZACAO DE TERMOS
+                    DOCUMENTACAO DE REGRAS DE NEGOCIO E ARQUITETURA
+================================================================================
+Data de Atualizacao: 09/12/2026
+Versao: 3.0.0
+Mantenedor: RROliSil
+Repositorio: https://github.com/RROliSil/Scanner
+
+--------------------------------------------------------------------------------
+1. OBJETIVO DO PROJETO
+--------------------------------------------------------------------------------
+O sistema tem como finalidade automatizar o processamento, validacao, rotacao,
+conversao em PDF pesquisavel, identificacao de equipamento/colaborador,
+renomeacao e arquivamento de termos de ativos de TI escaneados (exclusivamente
+Termos de Entrega/Responsabilidade e Termos de Devolucao).
+
+Assim que um documento e digitalizado pelo scanner na pasta monitorada, o robo:
+1. Garante execucao unica via Mutex nativo do Windows (impedindo duplicidade).
+2. Enfileira o evento do Watchdog de forma assincrona (com debounce e varredura
+   periodica de contingencia a cada 5 minutos).
+3. Aguarda a liberacao do arquivo pelo sistema operacional.
+4. Executa leitura hibrida (texto digital nativo via pypdf ou OCR Tesseract +
+   Poppler com deteccao/correcao automatica de rotacao 90/180/270 graus e
+   geracao de PDF pesquisavel com camada de texto embutida).
+5. Valida rigorosamente se o documento e um Termo de Entrega ou de Devolucao.
+   Documentos fora desse escopo (ex.: Boas-Vindas, Evidencia de Dano, Ordens de
+   Servico) sao bloqueados e enviados para revisao manual como NAO_TERMO_.
+6. Identifica o tipo de equipamento (Celular, Notebook, Coletor, Tablet,
+   Desktop ou Monitor).
+7. Extrai e higieniza o nome completo do colaborador e a data do termo.
+8. Salva o PDF corrigido/pesquisavel com o nome padronizado na pasta definitiva.
+9. Encaminha para revisao manual caso o documento esteja ilegivel, nao seja
+   termo valido ou nao tenha nome identificavel.
+
+--------------------------------------------------------------------------------
+2. ARQUITETURA TECNICA DO PROJETO
+--------------------------------------------------------------------------------
+- Linguagem: Python 3.14+
+- Codigo principal: C:\Scanner\organizador.py
+- Configuracao externa: C:\Scanner\config.json
+- Testes automatizados: C:\Scanner\test_organizador.py
+- Execucao em segundo plano: Iniciar_Scanner_Title.vbs (inicia pythonw.exe sem janela)
+- Controle de Instancia Unica: Windows Named Mutex (Local\OrganizadorScannerITAssetsMutex)
+- Monitoramento de Arquivos: Watchdog (on_created / on_moved) desacoplado por
+  queue.Queue + Thread Worker OCR + Thread de Varredura Periodica (300s)
+- Motor OCR e Orientacao: Tesseract-OCR v5 (idiomas por + osd para auto-rotacao)
+- Motor de Renderizacao PDF: Poppler 24.02.0 (C:\scanner\poppler-24.02.0\Library\bin)
+- Geracao de PDF Pesquisavel: pytesseract (image_to_pdf_or_hocr) + pypdf.PdfWriter
+- Sistema de Logs: RotatingFileHandler gerando organizador.log (5MB, 3 backups, UTF-8)
+
+--------------------------------------------------------------------------------
+3. DIRETORIOS E FLUXO DE DADOS
+--------------------------------------------------------------------------------
+- Pasta Raiz Monitorada:
+  C:\scanner
+  (Onde o scanner de rede/mesa deposita os arquivos digitalizados)
+
+- Pasta de Destino Final (APENAS Termos de Entrega e Devolucao):
+  C:\scanner\IT asset termos
+  (Onde os termos validos renomeados e pesquisaveis sao arquivados)
+  * IMPORTANTE: Esta pasta contem dados pessoais e sigilosos e NUNCA deve
+    ser versionada no repositorio Git (protegida via .gitignore).
+
+- Pasta de Revisao Manual / Quarentena:
+  C:\scanner\Termos_Revisao_Manual
+  Prefixos aplicados sem sobrescrever arquivos existentes:
+  - ILEGIVEL_  : Arquivo sem texto legivel mesmo apos auto-rotacao e fallback.
+  - NAO_TERMO_ : Documento legivel que NAO e termo de Entrega ou Devolucao.
+  - REVISAR_   : Termo valido cujo nome do colaborador nao foi identificado.
+
+--------------------------------------------------------------------------------
+4. REGRAS DE NEGOCIO E CLASSIFICACAO
+--------------------------------------------------------------------------------
+4.1 FORMATOS SUPORTADOS
+- PDF (.pdf) — convertido automaticamente para PDF pesquisavel (Ctrl+F) e
+  auto-rotacionado quando escaneado; PDFs digitais nativos sao preservados.
+- Imagens (.png, .jpg, .jpeg) — auto-rotacionadas (EXIF + OSD) quando necessario.
+
+4.2 VALIDACAO RIGOROSA DO TIPO DE TERMO (SOMENTE ENTREGA E DEVOLUCAO)
+- Bloqueios explicitos (enviados para Termos_Revisao_Manual como NAO_TERMO_):
+  - ANEXO: EVIDENCIA DE DANO / OCORRENCIA
+  - TERMO DE BOAS-VINDAS / POLITICAS DE USO DA INTERNET
+  - Ordens de servico ("Dados do Cliente" + "Relato do Cliente")
+  - Qualquer documento sem cabecalho ou contexto de Termo de Ativo de TI.
+
+- Devolucao (prioridade no cabecalho):
+  Identificado por "TERMO DE DEVOLUCAO" (com normalizacao de acentos) ou pelo
+  contexto de ativo + "DECLARO QUE DEVOLVI" / "CESSANDO MINHA RESPONSABILIDADE".
+  Prefixo gerado: "Devolucao"
+
+- Entrega (prioridade no cabecalho):
+  Identificado por "TERMO DE RESPONSABILIDADE" / "TERMO DE ENTREGA" ou pelo
+  contexto de ativo + "DECLARO QUE RECEBI" / "TITULO DE EMPRESTIMO".
+  Prefixo gerado: "Entrega"
+
+4.3 IDENTIFICACAO DO TIPO DE EQUIPAMENTO
+Analisa prioritariamente o bloco "DETALHES DO EQUIPAMENTO" / "DESCRICAO DO ITEM"
+em duas camadas (categoria explicita primeiro; modelos/patrimonios em seguida):
+- Notebook : Notebook, Laptop, Ultrabook, MacBook, Chromebook, Inspiron,
+             Latitude, Vostro, ThinkPad, IdeaPad, patrimonio NOTE*.
+- Coletor  : Coletor, Honeywell, EDA61K (ou EDAG1K via OCR), Zebra, patrimonio COLETOR*.
+- Tablet   : Tablet, iPad, Galaxy Tab.
+- Desktop  : Desktop, Computador, Workstation, OptiPlex, All-in-One.
+- Monitor  : Monitor.
+- Celular  : Celular, Smartphone, iPhone, Galaxy, Samsung, Motorola, E7 Power,
+             Xiaomi/Redmi, ou combinacao IMEI + Chip/SIM Card/ICCID.
+- Caso nao seja identificado, o campo de equipamento e omitido do nome final.
+
+4.4 EXTRACAO E HIGIENIZACAO DO NOME DO COLABORADOR
+- Ordem de busca:
+  1. Linha contendo "Colaborador:" ate delimitadores (CPF, CRF, CPE, RG, CNPJ,
+     Cargo, Funcao, Setor, Matricula, Documento, Data, Ativo, Protocolo, |).
+  2. Busca linear com "Colaborador:" e os mesmos delimitadores.
+  3. "Assinatura do Colaborador [Nome]".
+  4. Linha iniciada explicitamente por "Nome:" (evitando capturar frases soltas).
+
+- Regras de Higienizacao:
+  1. Remove numeros, pontuacoes e simbolos residuais (., -, /, :, ;, *, #, @, |).
+  2. Remove rotulos de formulario capturados pelo OCR (CPF, CRF, CPE, RG, Cargo,
+     Setor, Matricula, Ativo, Equipamento, etc.).
+  3. Aplica capitalizacao em portugues mantendo preposicoes (de, da, do, dos,
+     das, e) em minusculo (ex.: "Maria Silva de Araujo Lourenco").
+  4. Limita o tamanho maximo do nome (padrao: 80 caracteres) sem cortar palavras.
+  5. Exige minimo de 4 caracteres e bloqueia nomes da propria empresa configurados
+     em `nomes_empresa_bloqueados` no `config.json` (ex.: "Empresa Exemplo").
+
+4.5 PADRAO DE NOMENCLATURA DO ARQUIVO FINAL (OPCAO A)
+- Estrutura padrao:
+  "{Tipo} {Equipamento} {Nome_Colaborador}.{extensao}"
+  Exemplos:
+  - "Entrega Celular Maria Silva de Araujo Lourenco.pdf"
+  - "Entrega Notebook Lucas de Souza Oliveira.pdf"
+  - "Entrega Coletor Carlos Eduardo Lima.pdf"
+  - "Devolucao Celular Joao Pedro Silva de Oliveira.pdf"
+  (Se o equipamento nao for identificado: "{Tipo} {Nome_Colaborador}.{extensao}")
+
+- Tratamento de Colisoes (multiplos termos do mesmo colaborador):
+  1. Se o nome exato ja existir, tenta anexar a data extraida do termo (YYYY-MM-DD):
+     Ex.: "Entrega Notebook Lucas de Souza Oliveira_2026-12-08.pdf"
+  2. Se tambem ja existir na mesma data, anexa horario HHMMSS (e contador _2, _3
+     caso ocorram no mesmo segundo), nunca sobrescrevendo arquivos existentes.
+
+--------------------------------------------------------------------------------
+5. CONFIGURACAO EXTERNA (config.json / config.example.json)
+--------------------------------------------------------------------------------
+Principais parametros configuraveis em config.json (copie de config.example.json):
+- pasta_base, pasta_destino, pasta_revisao, caminho_tesseract, caminho_poppler
+- extensoes_suportadas, idioma_ocr, dpi_ocr
+- auto_rotacao (bool) e confianca_minima_rotacao (float)
+- gerar_pdf_pesquisavel (bool) e qualidade_jpeg_pdf (int)
+- timeout_arquivo_pronto_segundos, debounce_segundos
+- intervalo_varredura_seguranca_segundos (padrao: 300s)
+- tentativas_mover_arquivo, max_tamanho_nome_colaborador
+- nomes_empresa_bloqueados (lista de nomes da empresa ignorados na extracao)
+
+--------------------------------------------------------------------------------
+6. MODELO DE DADOS / ESTRUTURA DO BANCO DE DADOS (MODELO DE REFERENCIA FUTURA)
+--------------------------------------------------------------------------------
+Atualmente o servico opera sem banco local (decisao de arquitetura para manter
+execucao leve). Caso haja integracao futura com banco relacional (PostgreSQL /
+MySQL / SQLite) ou sistemas de inventario (Snipe-IT / GLPI):
+
+TABELA: colaboradores
+--------------------------------------------------------------------------------
+- id                 INTEGER PRIMARY KEY AUTO_INCREMENT
+- nome               VARCHAR(150) NOT NULL
+- cpf                VARCHAR(14) UNIQUE
+- cargo              VARCHAR(100)
+- setor              VARCHAR(100)
+- matricula          VARCHAR(50)
+- status             ENUM('ATIVO', 'INATIVO') DEFAULT 'ATIVO'
+- criado_em          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+TABELA: termos_scanner
+--------------------------------------------------------------------------------
+- id                 INTEGER PRIMARY KEY AUTO_INCREMENT
+- colaborador_id     INTEGER NULL (FOREIGN KEY -> colaboradores.id)
+- tipo_termo         ENUM('ENTREGA', 'DEVOLUCAO') NOT NULL
+- tipo_equipamento   VARCHAR(50) NULL (Celular, Notebook, Coletor, etc.)
+- data_termo         DATE NULL
+- nome_colaborador   VARCHAR(150) NOT NULL
+- nome_arquivo_orig  VARCHAR(255) NOT NULL
+- nome_arquivo_final VARCHAR(255) NOT NULL
+- caminho_arquivo    VARCHAR(500) NOT NULL
+- hash_sha256        VARCHAR(64) UNIQUE
+- rotacao_corrigida  BOOLEAN DEFAULT FALSE
+- pdf_pesquisavel    BOOLEAN DEFAULT TRUE
+- status_processo    ENUM('SUCESSO', 'NAO_TERMO', 'REVISAO_MANUAL', 'ERRO') NOT NULL
+- motivo_revisao     VARCHAR(255) NULL
+- processado_em      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+TABELA: auditoria_logs
+--------------------------------------------------------------------------------
+- id                 INTEGER PRIMARY KEY AUTO_INCREMENT
+- termo_id           INTEGER NULL (FOREIGN KEY -> termos_scanner.id)
+- nivel_log          VARCHAR(10) (INFO, WARNING, ERROR)
+- mensagem           TEXT NOT NULL
+- criado_em          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+--------------------------------------------------------------------------------
+7. PROCEDIMENTOS OPERACIONAIS (COMO INICIAR, TESTAR E REPROCESSAR)
+--------------------------------------------------------------------------------
+- Inicializacao automatica no Windows:
+  Atalho na pasta Inicializar apontando para Iniciar_Scanner_Title.vbs.
+  * ATENCAO: Manter apenas UM atalho na pasta Startup (evitar duplicidade entre
+    Iniciar_Scanner_Title.vbs e RoboScanner.lnk; mesmo assim, o Mutex interno
+    bloqueia qualquer segunda instancia).
+
+- Iniciar manualmente em segundo plano:
+  Duplo clique em C:\Scanner\Iniciar_Scanner_Title.vbs
+
+- Executar em terminal (visualizar logs ao vivo):
+  python C:\Scanner\organizador.py
+
+- Reprocessar documentos da pasta Termos_Revisao_Manual:
+  python C:\Scanner\organizador.py --reprocessar-revisao
+
+- Executar testes unitarios:
+  python -m unittest C:\Scanner\test_organizador.py -v
+
+- Acompanhar logs:
+  Abrir C:\Scanner\organizador.log
+
+================================================================================
